@@ -109,6 +109,38 @@ def receive_alerts():
         return jsonify({'error': 'internal error'}), 500
 
 
+def graylog_alert(data):
+    """Converts a Graylog HTTP notification to the Alertmanager alert format."""
+    event = data.get('event') or {}
+    backlog = data.get('backlog') or []
+    try:
+        priority = int(event.get('priority', 2))
+    except (TypeError, ValueError):
+        priority = 2
+    description = str(data.get('event_definition_description') or event.get('message') or '')
+    samples = [str(item.get('message', ''))[:300] for item in backlog[:3] if isinstance(item, dict)]
+    return {
+        'status': 'firing',
+        'labels': {
+            'alertname': data.get('event_definition_title') or 'Graylog',
+            'severity': 'critical' if priority >= 3 else 'warning',
+            'source': 'graylog',
+        },
+        'annotations': {'description': '\n'.join([description, *samples]).strip()},
+    }
+
+
+@app.route('/graylog', methods=['POST'])
+def receive_graylog():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'No data provided'}), 400
+    # Graylog shows a failed notification in its event log.
+    if not send_telegram_message(format_alert_message(graylog_alert(data))):
+        return jsonify({'error': 'message was not sent'}), 502
+    return jsonify({'status': 'ok'})
+
+
 @app.route('/health', methods=['GET'])
 def health_check():
     return jsonify({
@@ -122,7 +154,7 @@ def root():
     return jsonify({
         'service': 'Telegram Alert Bot',
         'version': '1.0.0',
-        'endpoints': ['/alerts', '/health']
+        'endpoints': ['/alerts', '/graylog', '/health']
     })
 
 

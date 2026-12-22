@@ -1,0 +1,114 @@
+# Централизованный сбор журналов: Vector -> Graylog (MongoDB + OpenSearch).
+# Отдельный Compose-проект confhub-siem, управление: ./siem.sh.
+name: confhub-siem
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  mongodb:
+    logging: *default-logging
+    image: mongo:7.0.50
+    volumes:
+      - mongodb_data:/data/db
+      - mongodb_config:/data/configdb
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks: [storage]
+    restart: unless-stopped
+
+  opensearch:
+    logging: *default-logging
+    image: opensearchproject/opensearch:2.19.9
+    environment:
+      discovery.type: single-node
+      node.store.allow_mmap: "false"
+      action.auto_create_index: "false"
+      # Доступен только Graylog во внутренней сети storage.
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks: [storage]
+    restart: unless-stopped
+
+  graylog:
+    logging: *default-logging
+    image: graylog/graylog:6.3.15
+    environment:
+      GRAYLOG_PASSWORD_SECRET: ${GRAYLOG_PASSWORD_SECRET:?run ./siem.sh setup}
+      GRAYLOG_ROOT_PASSWORD_SHA2: ${GRAYLOG_ROOT_PASSWORD_SHA2:?run ./siem.sh setup}
+      GRAYLOG_NODE_ID_FILE: /usr/share/graylog/data/data/node-id
+      GRAYLOG_HTTP_BIND_ADDRESS: 0.0.0.0:9000
+      GRAYLOG_HTTP_EXTERNAL_URI: http://127.0.0.1:9010/
+      GRAYLOG_MONGODB_URI: mongodb://mongodb:27017/graylog
+      GRAYLOG_ELASTICSEARCH_HOSTS: http://opensearch:9200
+      GRAYLOG_MESSAGE_JOURNAL_MAX_SIZE: 1gb
+      GRAYLOG_ROOT_TIMEZONE: Europe/Moscow
+    volumes:
+      - graylog_data:/usr/share/graylog/data
+    ports:
+      - "127.0.0.1:9010:9000"
+    depends_on:
+      mongodb: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+    networks: [storage, collector]
+    restart: unless-stopped
+
+  vector:
+    logging: *default-logging
+    image: timberio/vector:0.64.0-debian
+    command: ["--config", "/etc/vector/vector.yaml"]
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - ./vector/parse.vrl:/etc/vector/parse.vrl:ro
+      # Сокет даёт полный доступ к Docker, поэтому порты Vector не открывает.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - type: bind
+        source: /var/log/journal
+        target: /var/log/journal
+        read_only: true
+        # Созданный Docker пустой каталог включил бы постоянный журнал на хосте.
+        bind: { create_host_path: false }
+      - /etc/machine-id:/etc/machine-id:ro
+      - vector_data:/var/lib/vector
+    depends_on:
+      - graylog
+    networks: [collector]
+    restart: unless-stopped
+
+  # Уведомления Graylog в Telegram; тот же бот, что у Alertmanager.
+  alert-bot:
+    logging: *default-logging
+    build:
+      context: ../monitoring/alert-bot
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      PORT: "8080"
+    networks: [collector]
+    restart: unless-stopped
+
+networks:
+  storage:
+    internal: true
+  collector:
+
+volumes:
+  mongodb_data:
+  mongodb_config:
+  opensearch_data:
+  graylog_data:
+  vector_data:
