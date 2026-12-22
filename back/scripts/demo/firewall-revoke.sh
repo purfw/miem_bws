@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Этап 4. Ошибки при запрете нужного (легитимного) правила.
 #
-# Снимаем разрешение conference-svc -> PostgreSQL (оба узла). Каталог перестает
+# Снимаем разрешение conference-svc -> PostgreSQL (все реплики, оба узла). Каталог перестает
 # отвечать, проверка готовности сервиса сообщает об ошибке, остальные сервисы
 # работают. После возврата правила каталог снова отвечает.
 set -euo pipefail
@@ -29,8 +29,12 @@ step "1. Полная политика: сервис работает"
 state
 
 step "2. Снимаем правило conference-svc -> postgres и postgres-2"
-"$firewall" revoke conference-svc postgres >/dev/null
-"$firewall" revoke conference-svc postgres-2 | tail -3
+for service in conference-svc conference-svc-2 conference-svc-3; do
+    running "$service" || continue
+    "$firewall" revoke "$service" postgres >/dev/null
+    "$firewall" revoke "$service" postgres-2 >/dev/null
+done
+"$firewall" rules | grep -c revoked | sed 's/^/  снято правил: /'
 
 step "3. Без правила: ошибки"
 state

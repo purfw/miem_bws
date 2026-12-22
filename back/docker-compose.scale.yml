@@ -1,0 +1,166 @@
+# Горизонтальное масштабирование: реплики identity-svc (2) и conference-svc (3)
+# и HAProxy, который распределяет между ними запросы шлюза. Подключается поверх
+# docker-compose.prod.yml и docker-compose.build.yml (deploy.sh: CONFHUB_SCALE=1).
+# Вместе с docker-compose.ha.yml нужен ещё docker-compose.scale-ha.yml.
+#
+# Параллельная работа реплик безопасна: outbox и очереди выбирают строки через
+# FOR UPDATE SKIP LOCKED, потребители NATS объединены в группы, сессии и лимиты
+# хранятся в Redis.
+#
+# Сумма пулов соединений (DB_MAX_CONNS) должна оставаться ниже max_connections
+# PostgreSQL (100): identity 2x10, conference 3x8, application 15, engagement 15.
+
+# Описание реплик повторяет одноимённый сервис из docker-compose.prod.yml;
+# при изменении окружения сервиса меняются оба файла.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-identity: &identity
+  logging: *default-logging
+  build:
+    context: .
+    dockerfile: services/identity-svc/Dockerfile
+  environment:
+    DB_MAX_CONNS: "10"
+    PORT: 8081
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    DATABASE_URL: postgres://identity_svc:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    REDIS_URL: redis://redis-state:6379/0
+    MTLS_CA_FILE: /run/mtls-ca.pem
+    MTLS_CRL_FILE: /run/mtls-crl/crl.pem
+    MTLS_CERT_FILE: /run/mtls/cert.pem
+    MTLS_KEY_FILE: /run/mtls/key.pem
+    NATS_URL: nats://nats:4222
+    JWT_PRIVATE_KEY_PATH: /run/secrets/jwt_private
+    JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public
+    JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+    ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:?ACCESS_TOKEN_TTL is required}
+    REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:?REFRESH_TOKEN_TTL is required}
+    SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?SERVICE_TOKEN_SECRET is required}
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    COOKIE_SECURE: "true"
+    BASE_URL: ${BASE_URL:?BASE_URL is required}
+    LOGIN_RATE_LIMIT: "10"
+    LOGIN_RATE_WINDOW: 1m
+    PWNED_PASSWORDS_URL: ${PWNED_PASSWORDS_URL:-https://api.pwnedpasswords.com}
+    PWNED_PASSWORDS_TIMEOUT: ${PWNED_PASSWORDS_TIMEOUT:-5s}
+    ORCID_CLIENT_ID: ${ORCID_CLIENT_ID:-}
+    ORCID_CLIENT_SECRET: ${ORCID_CLIENT_SECRET:-}
+  volumes:
+    - ${JWT_PRIVATE_KEY_FILE:?JWT_PRIVATE_KEY_FILE is required}:/run/secrets/jwt_private:ro
+    - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/identity-svc:/run/mtls:ro
+  group_add:
+    - "0"
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis-state: { condition: service_healthy }
+    nats: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/readyz > /dev/null || exit 1"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+  restart: unless-stopped
+
+x-conference: &conference
+  logging: *default-logging
+  build:
+    context: .
+    dockerfile: services/conference-svc/Dockerfile
+  environment:
+    DB_MAX_CONNS: "8"
+    PORT: 8082
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    DATABASE_URL: postgres://conference_svc:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+    REDIS_URL: redis://redis-state:6379/0
+    CACHE_REDIS_URL: redis://redis:6379/0
+    IDENTITY_SVC_URL: https://identity-svc:8443
+    MTLS_CA_FILE: /run/mtls-ca.pem
+    MTLS_CRL_FILE: /run/mtls-crl/crl.pem
+    MTLS_CERT_FILE: /run/mtls/cert.pem
+    MTLS_KEY_FILE: /run/mtls/key.pem
+    NATS_URL: nats://nats:4222
+    JWT_PUBLIC_KEY_PATH: /run/secrets/jwt_public
+    JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+    SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?SERVICE_TOKEN_SECRET is required}
+    JOIN_URL_ENCRYPTION_KEY: ${JOIN_URL_ENCRYPTION_KEY:?JOIN_URL_ENCRYPTION_KEY is required}
+    JOIN_URL_ENCRYPTION_KEYS: ${JOIN_URL_ENCRYPTION_KEYS:-}
+    JOIN_URL_ACTIVE_KEY_VERSION: ${JOIN_URL_ACTIVE_KEY_VERSION:-1}
+    ELASTICSEARCH_URL: http://elasticsearch:9200
+    SEARCH_RATE_LIMIT: "200"
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+  volumes:
+    - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
+    - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/conference-svc:/run/mtls:ro
+  group_add: ["0"]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    redis-state: { condition: service_healthy }
+    nats: { condition: service_healthy }
+    elasticsearch: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/readyz > /dev/null || exit 1"]
+    interval: 10s
+    timeout: 5s
+    retries: 10
+  restart: unless-stopped
+
+services:
+  haproxy:
+    logging: *default-logging
+    networks:
+      app:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.20.15
+    image: haproxy:3.2.29-alpine
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8405/healthz > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  identity-svc:
+    environment:
+      DB_MAX_CONNS: "10"
+
+  conference-svc:
+    environment:
+      DB_MAX_CONNS: "8"
+
+  identity-svc-2:
+    <<: *identity
+    networks:
+      app: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.20.26" }
+      data: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.30.26" }
+      broker: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.40.26" }
+
+  conference-svc-2:
+    <<: *conference
+    networks:
+      app: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.20.27" }
+      data: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.30.27" }
+      broker: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.40.27" }
+
+  conference-svc-3:
+    <<: *conference
+    networks:
+      app: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.20.28" }
+      data: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.30.28" }
+      broker: { ipv4_address: "${CONFHUB_NET_PREFIX:-172.28}.40.28" }
+
+  nginx:
+    volumes:
+      - ./nginx/upstreams/haproxy.conf:/etc/nginx/upstreams.conf:ro
+    depends_on:
+      - haproxy
