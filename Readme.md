@@ -19,7 +19,10 @@
 | Redis | два экземпляра | Кеш каталога; сессии и токены |
 | NATS JetStream | кластер из 3 узлов | Брокер событий между сервисами |
 | MinIO, Elasticsearch | | Файлы заявок; полнотекстовый поиск |
+| HAProxy | | Балансировка между репликами `identity-svc` и `conference-svc` |
+| ModSecurity + OWASP CRS | nginx | WAF перед шлюзом |
 | Prometheus, Grafana, Loki, Jaeger | | Метрики, журналы, трассировка |
+| Graylog, Vector | OpenSearch, MongoDB | Сбор журналов, события безопасности и сбоев |
 
 Сервисы общаются событиями через NATS (шаблон outbox) и по внутреннему API с
 взаимной проверкой сертификатов (mTLS).
@@ -57,6 +60,9 @@ PUBLIC_HOST=<адрес> ./scripts/deploy.sh               # один узел �
 CONFHUB_HA=1 PUBLIC_HOST=<адрес> ./scripts/deploy.sh  # с отказоустойчивым контуром
 ```
 
+Реплики за HAProxy, WAF и экспортёры метрик включаются флагами
+([docs/DEPLOY.md](docs/DEPLOY.md#дополнительные-контуры)).
+
 Стенд для демонстрации отказов, рядом с рабочим и независимо от него:
 
 ```bash
@@ -70,10 +76,14 @@ sudo ./scripts/lab.sh up       # http://127.0.0.1:18081
 | --- | --- |
 | Развёртывание | [docs/DEPLOY.md](docs/DEPLOY.md) |
 | Сегменты сети и межсетевой экран | [docs/NETWORK.md](docs/NETWORK.md) |
+| Реплики, HAProxy, нагрузочный тест | [docs/SCALING.md](docs/SCALING.md) |
+| Роли, ACL, WAF | [docs/SECURITY.md](docs/SECURITY.md) |
+| Замена и отзыв сертификатов | [docs/CERTIFICATES.md](docs/CERTIFICATES.md) |
 | Отказоустойчивость, копии, MTBF/MTTR/SLO | [docs/RELIABILITY.md](docs/RELIABILITY.md) |
 | Схема базы данных | [back/db/schema.sql](back/db/schema.sql) |
 | API | Swagger UI на `/docs`; схемы строятся из роутеров сервисов: `/api/v1/openapi/{identity,conference,application,engagement}.json` |
 | Мониторинг | [monitoring/README.md](monitoring/README.md) |
+| Сбор журналов (Graylog) | [siem/README.md](siem/README.md) |
 
 ## Сценарии для защиты
 
@@ -96,6 +106,18 @@ sudo ./scripts/lab.sh up       # http://127.0.0.1:18081
 | 5 | Отказ лидера PostgreSQL | `sudo ./scripts/demo/postgres-failover.sh` |
 | 5 | Отказ узла брокера | `sudo ./scripts/demo/nats-failover.sh` |
 | 5 | Резервная копия и восстановление | `sudo ./scripts/demo/backup-restore.sh` |
+| 6 | Балансировка HAProxy, отказ реплики | `sudo ./scripts/demo/balancing.sh` |
+| 6 | Нагрузочный тест | `sudo RATE=100 ./scripts/demo/load-test.sh` |
+| 7 | Создание пользователей и права по ролям | `sudo ./scripts/demo/rbac.sh` |
+| 7 | Доступ с заданных адресов и запрет адресов | `sudo ./scripts/demo/acl.sh` |
+| 7 | Отзыв и замена сертификата | `sudo ./scripts/demo/certificate-revoke.sh` |
+| 8 | Правила WAF, 10 запросов в минуту | `sudo ./scripts/demo/waf.sh` |
+| 9 | Метрики компонентов и приложения | `./scripts/demo/metrics.sh` |
+| 10 | Сбой и нештатная ситуация в Graylog | `sudo ./scripts/demo/siem-alerts.sh` |
+
+Для этапа 9 нужен мониторинг стенда
+(`sudo CONFHUB_PROJECT=confhub-lab ../monitoring/manage_monitoring.sh start`), для
+этапа 10 — Graylog (`sudo ../siem/siem.sh setup`, затем `start`).
 
 Сценарии без `COMPOSE_PROJECT=confhub` работают со стендом `confhub-lab`. Сценарии,
 которые меняют данные или ломают узлы, на рабочем проекте не запускаются.

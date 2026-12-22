@@ -73,7 +73,7 @@ for service in identity-svc conference-svc application-svc engagement-svc django
     printf '%s %s\n' "$service" "$image_id" >> "$work_dir/images.txt"
 done
 
-for service in identity-svc conference-svc application-svc engagement-svc django-admin minio nats redis-state jaeger; do
+for service in identity-svc identity-svc-2 conference-svc conference-svc-2 conference-svc-3 application-svc engagement-svc django-admin minio nats redis-state jaeger; do
     container="${COMPOSE_PROJECT}-${service}-1"
     if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true)" == true ]]; then
         stopped+=("$container")
@@ -94,6 +94,11 @@ for volume_name in "${COMPOSE_PROJECT}_miniodata" "${COMPOSE_PROJECT}_natsdata" 
         tar -czf "/backup/${volume_name}.tar.gz" -C /source .
 done
 
+# Созданы deploy.sh; на стенде до первого обновления их может не быть.
+runtime_config=()
+for path in back/acl back/waf-state back/.compose-files; do
+    if [[ -e "$PROJECT_ROOT/$path" ]]; then runtime_config+=("$path"); fi
+done
 tar -czf "${work_dir}/deployment-config.tar.gz" \
     --exclude=back/secrets/admin-credentials.txt \
     --exclude='*/__pycache__' \
@@ -104,6 +109,13 @@ tar -czf "${work_dir}/deployment-config.tar.gz" \
     back/docker-compose.build.yml \
     back/docker-compose.host.yml \
     back/docker-compose.ha.yml \
+    back/docker-compose.scale.yml \
+    back/docker-compose.scale-ha.yml \
+    back/docker-compose.waf.yml \
+    back/docker-compose.exporters.yml \
+    back/docker-compose.exporters-ha.yml \
+    back/haproxy \
+    back/waf \
     back/postgres-ha \
     back/firewall \
     back/nginx \
@@ -111,7 +123,8 @@ tar -czf "${work_dir}/deployment-config.tar.gz" \
     back/systemd \
     back/scripts \
     back/.env.prod \
-    back/secrets
+    back/secrets \
+    "${runtime_config[@]}"
 
 restart_services
 

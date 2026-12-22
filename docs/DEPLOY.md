@@ -93,6 +93,25 @@ Compose в этом режиме не занимает внешние порты
 сертификата, после — `confhub.host.letsencrypt.conf.example`. Unit-файлы и
 таймеры лежат в `back/systemd/`.
 
+### Дополнительные контуры
+
+Каждый включается флагом `deploy.sh`; без флага состав стенда прежний.
+
+| Флаг | Что добавляет | Описание |
+| --- | --- | --- |
+| `CONFHUB_HA=1` | второй PostgreSQL, etcd, кластер NATS | [RELIABILITY.md](RELIABILITY.md) |
+| `CONFHUB_SCALE=1` | реплики сервисов и HAProxy | [SCALING.md](SCALING.md) |
+| `CONFHUB_WAF=1` | WAF перед шлюзом; нужен `HOST_PROXY_PORT` | [SECURITY.md](SECURITY.md#waf) |
+| `CONFHUB_EXPORTERS=1` | экспортёры метрик | [monitoring/README.md](../monitoring/README.md) |
+
+```bash
+CONFHUB_HA=1 CONFHUB_SCALE=1 CONFHUB_WAF=1 CONFHUB_EXPORTERS=1 \
+  PUBLIC_HOST=91.132.58.253 HOST_PROXY_PORT=18080 ./scripts/deploy.sh
+```
+
+Флаги нужно передавать при каждом запуске. После включения экспортёров выполните
+`monitoring/manage_monitoring.sh start` и `scripts/firewall.sh apply`.
+
 ### Консоль администратора
 
 С компьютера администратора:

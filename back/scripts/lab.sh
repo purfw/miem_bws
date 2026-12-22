@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Отдельный стенд для демонстраций отказов: тот же compose, что и в production,
-# плюс HA-оверлей, но свой проект, свои тома, свои подсети и свой .env.lab.
+# плюс все дополнительные контуры (HA, реплики за HAProxy, WAF, экспортёры), но
+# свой проект, свои тома, свои подсети и свой .env.lab.
 # Рабочий стенд (проект confhub) не затрагивается. Секреты стенда (CA для mTLS,
 # ключ JWT, admin-auth, TLS) лежат отдельно в secrets-lab/: токены и
 # сертификаты стенда не принимаются рабочим стендом.
@@ -21,14 +22,20 @@ SECRETS_DIR=secrets-lab
 # Подставляется в пути томов docker-compose.prod.yml вместо ./secrets.
 export CONFHUB_SECRETS_DIR="./${SECRETS_DIR}"
 export MTLS_CERT_ROOT="${SECRETS_DIR}/mtls"
+export CONFHUB_ACL_DIR=./acl-lab
+export CONFHUB_WAF_DIR=./waf-state-lab
 ENV_FILE=.env.lab
 COMPOSE=(docker compose -p "$COMPOSE_PROJECT" --env-file "$ENV_FILE"
-    -f docker-compose.prod.yml -f docker-compose.build.yml -f docker-compose.host.yml -f docker-compose.ha.yml)
+    -f docker-compose.prod.yml -f docker-compose.build.yml -f docker-compose.host.yml -f docker-compose.ha.yml
+    -f docker-compose.scale.yml -f docker-compose.scale-ha.yml -f docker-compose.waf.yml
+    -f docker-compose.exporters.yml -f docker-compose.exporters-ha.yml)
 
 prepare() {
     mkdir -p "$SECRETS_DIR"
     chmod 700 "$SECRETS_DIR"
     bash scripts/mtls.sh
+    python3 scripts/acl.py init
+    bash scripts/waf.sh init
     if [[ ! -f "$SECRETS_DIR/jwt_ed25519.key" ]]; then
         ( umask 077; openssl genpkey -algorithm ED25519 -out "$SECRETS_DIR/jwt_ed25519.key" )
         openssl pkey -in "$SECRETS_DIR/jwt_ed25519.key" -pubout -out "$SECRETS_DIR/jwt_ed25519.pub"
@@ -74,6 +81,9 @@ DJANGO_SECRET_KEY=$(rand 32)
 ENV
         )
     fi
+    if ! grep -q '^PG_MONITOR_PASSWORD=' "$ENV_FILE"; then
+        echo "PG_MONITOR_PASSWORD=$(openssl rand -hex 24)" >> "$ENV_FILE"
+    fi
     docker volume create "${COMPOSE_PROJECT}_jaegerdata" >/dev/null
     docker run --rm --network none -v "${COMPOSE_PROJECT}_jaegerdata:/traces" alpine:3.21 chown 10001:10001 /traces
 }
@@ -85,6 +95,7 @@ case "${1:-}" in
         # (scripts/admin-auth.sh) и в сценариях отказов не участвует.
         "${COMPOSE[@]}" up -d --build --scale django-admin=0
         bash scripts/firewall.sh apply
+        bash scripts/pg-monitor-role.sh "$ENV_FILE"
         echo "Lab gateway: http://127.0.0.1:${HOST_PROXY_PORT}/"
         ;;
     down) "${COMPOSE[@]}" down ;;
@@ -93,5 +104,5 @@ case "${1:-}" in
         "${COMPOSE[@]}" down -v
         ;;
     compose) shift; "${COMPOSE[@]}" "$@" ;;
-    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
