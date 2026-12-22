@@ -1,0 +1,60 @@
+# WAF (ModSecurity + OWASP CRS) перед шлюзом. Подключается после
+# docker-compose.host.yml: порт на loopback занимает WAF, шлюз наружу не
+# публикуется. TLS завершает системный nginx хоста (deploy.sh: CONFHUB_WAF=1).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  waf:
+    logging: *default-logging
+    networks:
+      edge:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.10.5
+    image: owasp/modsecurity-crs:4.25.3-nginx-alpine-lts
+    environment:
+      # Счётчик лимита хранится в памяти рабочего процесса.
+      NGINX_WORKER_PROCESSES: "1"
+      WORKER_CONNECTIONS: "4096"
+      BLOCKING_PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      ALLOWED_METHODS: GET HEAD POST PUT PATCH DELETE OPTIONS
+      # Файлы заявок до 20 МБ, как в client_max_body_size шлюза.
+      MODSEC_REQ_BODY_LIMIT: "27262976"
+      MODSEC_REQ_BODY_NOFILES_LIMIT: "1048576"
+      MODSEC_RESP_BODY_ACCESS: "off"
+      # Без заголовков и тел запросов: в них пароли, токены и куки.
+      MODSEC_AUDIT_LOG_PARTS: AHZ
+      MODSEC_AUDIT_LOG_RELEVANT_STATUS: "^(?:403|429)$$"
+    volumes:
+      - ./waf/server.conf.template:/etc/nginx/templates/conf.d/default.conf.template:ro
+      - ./waf/rules.conf:/opt/owasp-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf:ro
+      - ${CONFHUB_WAF_DIR:-./waf-state}:/etc/modsecurity.d/confhub:ro
+    ports:
+      - "127.0.0.1:${HOST_PROXY_PORT:-18080}:8080"
+    depends_on:
+      nginx: { condition: service_started }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8088/healthz > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  waf-exporter:
+    logging: *default-logging
+    networks:
+      edge:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.10.92
+      app:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.20.92
+    image: nginx/nginx-prometheus-exporter:1.5.5
+    command: ["--nginx.scrape-uri=http://waf:8088/stub_status"]
+    depends_on:
+      - waf
+    restart: unless-stopped
+
+  nginx:
+    ports: !reset []
