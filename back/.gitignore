@@ -22,3 +22,10 @@ coverage.out
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+
+# Runtime access lists, WAF mode and the Compose files of the last deploy
+acl/
+acl-lab/
+waf-state/
+waf-state-lab/
+.compose-files

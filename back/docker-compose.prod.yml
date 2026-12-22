@@ -143,6 +143,7 @@ services:
       DATABASE_URL: postgres://identity_svc:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_URL: redis://redis-state:6379/0
       MTLS_CA_FILE: /run/mtls-ca.pem
+      MTLS_CRL_FILE: /run/mtls-crl/crl.pem
       MTLS_CERT_FILE: /run/mtls/cert.pem
       MTLS_KEY_FILE: /run/mtls/key.pem
       NATS_URL: nats://nats:4222
@@ -165,6 +166,7 @@ services:
       - ${JWT_PRIVATE_KEY_FILE:?JWT_PRIVATE_KEY_FILE is required}:/run/secrets/jwt_private:ro
       - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+      - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/identity-svc:/run/mtls:ro
     group_add:
       - "0"
@@ -197,6 +199,7 @@ services:
       CACHE_REDIS_URL: redis://redis:6379/0
       IDENTITY_SVC_URL: https://identity-svc:8443
       MTLS_CA_FILE: /run/mtls-ca.pem
+      MTLS_CRL_FILE: /run/mtls-crl/crl.pem
       MTLS_CERT_FILE: /run/mtls/cert.pem
       MTLS_KEY_FILE: /run/mtls/key.pem
       NATS_URL: nats://nats:4222
@@ -212,6 +215,7 @@ services:
     volumes:
       - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+      - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/conference-svc:/run/mtls:ro
     group_add: ["0"]
     depends_on:
@@ -245,6 +249,7 @@ services:
       DATABASE_URL: postgres://application_svc:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_URL: redis://redis-state:6379/0
       MTLS_CA_FILE: /run/mtls-ca.pem
+      MTLS_CRL_FILE: /run/mtls-crl/crl.pem
       MTLS_CERT_FILE: /run/mtls/cert.pem
       MTLS_KEY_FILE: /run/mtls/key.pem
       NATS_URL: nats://nats:4222
@@ -266,6 +271,7 @@ services:
     volumes:
       - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+      - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/application-svc:/run/mtls:ro
     group_add: ["0"]
     depends_on:
@@ -296,6 +302,7 @@ services:
       DATABASE_URL: postgres://engagement_svc:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_URL: redis://redis-state:6379/0
       MTLS_CA_FILE: /run/mtls-ca.pem
+      MTLS_CRL_FILE: /run/mtls-crl/crl.pem
       MTLS_CERT_FILE: /run/mtls/cert.pem
       MTLS_KEY_FILE: /run/mtls/key.pem
       NATS_URL: nats://nats:4222
@@ -316,6 +323,7 @@ services:
     volumes:
       - ${JWT_PUBLIC_KEY_FILE:?JWT_PUBLIC_KEY_FILE is required}:/run/secrets/jwt_public:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+      - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/engagement-svc:/run/mtls:ro
     group_add: ["0"]
     depends_on:
@@ -343,6 +351,7 @@ services:
       DATABASE_URL: postgres://django_reader:${SVC_DB_PASSWORD:?SVC_DB_PASSWORD is required}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_URL: redis://redis-state:6379/0
       MTLS_CA_FILE: /run/mtls-ca.pem
+      MTLS_CRL_FILE: /run/mtls-crl/crl.pem
       MTLS_CERT_FILE: /run/mtls/cert.pem
       MTLS_KEY_FILE: /run/mtls/key.pem
       SERVICE_TOKEN_SECRET: ${SERVICE_TOKEN_SECRET:?SERVICE_TOKEN_SECRET is required}
@@ -361,6 +370,7 @@ services:
     volumes:
       - ${CONFHUB_SECRETS_DIR:-./secrets}/admin-auth:/run/admin-auth:rw
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/ca.pem:/run/mtls-ca.pem:ro
+      - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/crl:/run/mtls-crl:ro
       - ${CONFHUB_SECRETS_DIR:-./secrets}/mtls/operations:/run/mtls:ro
     depends_on:
       postgres: { condition: service_healthy }
@@ -400,6 +410,8 @@ services:
     image: nginx:1.30.7-alpine
     volumes:
       - ./nginx/nginx.prod.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams/direct.conf:/etc/nginx/upstreams.conf:ro
+      - ${CONFHUB_ACL_DIR:-./acl}:/etc/nginx/acl:ro
       - ${TLS_CERTS_DIR:?TLS_CERTS_DIR is required}:/etc/nginx/certs:ro
     ports:
       - "80:80"

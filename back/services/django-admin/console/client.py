@@ -52,6 +52,9 @@ def call(base_env: str, method: str, path: str, payload=None):
                 cafile=os.environ["MTLS_CA_FILE"]
             )
             context.minimum_version = ssl.TLSVersion.TLSv1_3
+            if os.getenv("MTLS_CRL_FILE"):
+                context.load_verify_locations(os.environ["MTLS_CRL_FILE"])
+                context.verify_flags |= ssl.VerifyFlags.VERIFY_CRL_CHECK_LEAF
             context.load_cert_chain(
                 os.environ["MTLS_CERT_FILE"], os.environ["MTLS_KEY_FILE"]
             )

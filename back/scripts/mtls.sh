@@ -26,7 +26,7 @@ for name in identity-svc conference-svc application-svc engagement-svc operation
     openssl req -new -key "$scratch/key.pem" -out "$scratch/request.pem" -subj "/CN=$name"
     usage=serverAuth,clientAuth
     [[ "$name" != operations ]] || usage=clientAuth
-    extensions="$(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=DNS:%s\n' "$usage" "$name")"
+    extensions="$(printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=DNS:%s\nauthorityKeyIdentifier=keyid\n' "$usage" "$name")"
     openssl x509 -req -in "$scratch/request.pem" -CA "$cert_root/ca.pem" -CAkey "$cert_root/ca.key" \
         -set_serial "0x$(openssl rand -hex 16)" -days 90 -sha256 -out "$scratch/cert.pem" \
         -extfile <(printf '%s\n' "$extensions") 2>/dev/null
@@ -39,3 +39,5 @@ for name in identity-svc conference-svc application-svc engagement-svc operation
     rm -rf -- "$scratch"
     trap - EXIT
 done
+# The CRL is always present: services refuse internal connections without it.
+bash scripts/certs.sh crl

@@ -11,7 +11,7 @@ if [[ "$PROJECT" == confhub ]]; then default_port=18080; else default_port=18081
 GATEWAY="${GATEWAY_URL:-http://127.0.0.1:${HOST_PROXY_PORT:-$default_port}}"
 PG_NODES=(postgres postgres-2)
 NATS_NODES=(nats nats-2 nats-3)
-APP_SERVICES=(identity-svc conference-svc application-svc engagement-svc)
+APP_SERVICES=(identity-svc identity-svc-2 conference-svc conference-svc-2 conference-svc-3 application-svc engagement-svc)
 
 [[ "$PROJECT" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Unsafe compose project" >&2; exit 2; }
 
@@ -90,12 +90,37 @@ sys.exit(1)
 nats_server() { if [[ "$1" == nats ]]; then echo nats-1; else echo "$1"; fi; }
 nats_service() { if [[ "$1" == nats-1 ]]; then echo nats; else echo "$1"; fi; }
 
+# --- Адрес посетителя ----------------------------------------------------------
+# Шлюз и WAF принимают X-Real-IP только через loopback, поэтому сценарий может
+# изображать разных посетителей. 198.18.0.0/15 — сеть для тестов (RFC 2544).
+visitor() { echo "198.$((18 + RANDOM % 2)).$((RANDOM % 254 + 1)).$((RANDOM % 254 + 1))"; }
+
+# Код ответа для посетителя с указанным адресом: code_from <адрес> <путь> [curl...]
+code_from() {
+    local address="$1" path="$2"
+    shift 2
+    curl -s -g -o /dev/null -m 10 -w '%{http_code}' -H "X-Real-IP: ${address}" "$@" "${GATEWAY}${path}" || true
+}
+
+# --- HAProxy -------------------------------------------------------------------
+# По строке на реплику: <backend> <реплика> <состояние> <запросов>
+balancer_state() {
+    docker exec "$(container haproxy)" wget -qO- 'http://127.0.0.1:8405/stats;csv' | python3 -c '
+import csv, sys
+rows = csv.DictReader(sys.stdin.read().lstrip("# ").splitlines())
+for row in rows:
+    if row["pxname"].startswith("be_") and row["svname"] != "BACKEND":
+        print(row["pxname"], row["svname"], row["status"].replace(" ", "_"), row["stot"])
+'
+}
+
 # --- Прикладной запрос на запись ----------------------------------------------
 # Регистрация пользователя: INSERT в PostgreSQL и событие user.registered в NATS.
-# Печатает код ответа HTTP.
+# Печатает код ответа HTTP. Каждая регистрация идёт с нового адреса: лимит WAF —
+# 10 запросов в минуту с одного.
 register_user() {
     curl -s -o /dev/null -m "${2:-4}" -w '%{http_code}' -X POST "${GATEWAY}/api/v1/auth/register" \
-        -H 'Content-Type: application/json' \
+        -H 'Content-Type: application/json' -H "X-Real-IP: $(visitor)" \
         -d "{\"email\":\"$1\",\"password\":\"Demo-$(openssl rand -hex 12)-Aa1!\",\"first_name\":\"Demo\",\"last_name\":\"User\"}" || true
 }
 

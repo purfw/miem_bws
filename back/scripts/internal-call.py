@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Usage: internal-call.py METHOD https://SERVICE:8443/internal/PATH [< body.json]"""
+"""Usage: internal-call.py METHOD https://SERVICE:8443/internal/PATH [< body.json]
+
+COMPOSE_PROJECT=confhub-lab sends the request to the lab stand.
+"""
 
 import hashlib
 import hmac
@@ -17,9 +20,11 @@ from ops_transport import SERVICES, internal_opener
 if len(sys.argv) != 3:
     sys.exit(__doc__)
 root = Path(__file__).resolve().parent.parent
+project = os.getenv("COMPOSE_PROJECT", "confhub")
+lab = project == "confhub-lab"
 values = dict(
     line.split("=", 1)
-    for line in (root / ".env.prod").read_text().splitlines()
+    for line in (root / (".env.lab" if lab else ".env.prod")).read_text().splitlines()
     if "=" in line and not line.startswith("#")
 )
 secret = os.getenv("SERVICE_TOKEN_SECRET") or values["SERVICE_TOKEN_SECRET"]
@@ -49,7 +54,9 @@ request = urllib.request.Request(
     },
 )
 try:
-    with internal_opener(root).open(request, timeout=20) as response:
+    with internal_opener(
+        root, project, "secrets-lab" if lab else "secrets"
+    ).open(request, timeout=20) as response:
         sys.stdout.buffer.write(response.read())
 except urllib.error.HTTPError as error:
     sys.stderr.write(f"Internal API returned HTTP {error.code}\n")

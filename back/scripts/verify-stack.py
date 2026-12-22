@@ -82,6 +82,11 @@ def verify(archive, production_project):
             directory.chmod(0o750)
             (directory / "key.pem").chmod(0o640)
             (directory / "cert.pem").chmod(0o644)
+        # Absent in archives made before certificate revocation was added.
+        revocations = back / "secrets" / "mtls" / "crl"
+        if revocations.exists():
+            revocations.chmod(0o755)
+            (revocations / "crl.pem").chmod(0o644)
         for name in ("key", "credentials.enc"):
             (back / "secrets" / "admin-auth" / name).chmod(0o640)
         (back / "secrets" / "jwt_ed25519.key").chmod(0o640)
