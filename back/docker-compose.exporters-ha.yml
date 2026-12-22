@@ -1,0 +1,38 @@
+# Метрики узлов отказоустойчивого контура: второй PostgreSQL, три NATS, etcd.
+# Подключается, когда включены docker-compose.ha.yml и docker-compose.exporters.yml.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  postgres-exporter-2:
+    logging: *default-logging
+    networks:
+      data:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.30.95
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres-2:5432/${POSTGRES_DB}?sslmode=disable
+      DATA_SOURCE_USER: confhub_monitor
+      DATA_SOURCE_PASS: ${PG_MONITOR_PASSWORD:?PG_MONITOR_PASSWORD is required}
+    depends_on:
+      - postgres-2
+    restart: unless-stopped
+
+  nats-exporter:
+    command: ["-varz", "-healthz", "-jsz=all", "-port", "7777", "http://nats:8222", "http://nats-2:8222", "http://nats-3:8222"]
+
+  # Отдельный порт только для метрик: клиентский порт etcd Prometheus не открыт.
+  etcd-1:
+    environment:
+      ETCD_LISTEN_METRICS_URLS: http://0.0.0.0:2381
+
+  etcd-2:
+    environment:
+      ETCD_LISTEN_METRICS_URLS: http://0.0.0.0:2381
+
+  etcd-3:
+    environment:
+      ETCD_LISTEN_METRICS_URLS: http://0.0.0.0:2381

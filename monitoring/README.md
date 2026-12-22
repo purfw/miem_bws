@@ -29,6 +29,37 @@ Prometheus опрашивает `/metrics` четырёх API (`identity-svc`,
 `confhub_app`. Его адрес в этом сегменте статический, а доступ к портам
 метрик разрешён правилами `back/firewall/policy.conf`.
 
+### Метрики компонентов
+
+Включаются вместе с экспортёрами основного проекта (`CONFHUB_EXPORTERS=1`, на стенде
+всегда).
+
+| Компонент | Источник |
+| --- | --- |
+| Linux, контейнеры | node-exporter, cAdvisor |
+| PostgreSQL (оба узла) | postgres-exporter, роль `confhub_monitor` без доступа к данным |
+| Redis (кеш и сессии) | redis-exporter |
+| NATS (три узла) | nats-exporter |
+| Elasticsearch | elasticsearch-exporter |
+| nginx, WAF | nginx-exporter, waf-exporter (`stub_status`) |
+| HAProxy, etcd, MinIO | собственные метрики |
+
+Собственные метрики приложения: `http_requests_total`,
+`http_request_duration_seconds`, `confhub_queue_items`,
+`confhub_queue_oldest_age_seconds`, `confhub_queue_collection_success`.
+
+`manage_monitoring.sh start` записывает в `prometheus/targets/` только те компоненты,
+которые есть в проекте. После изменения состава выполните
+`manage_monitoring.sh targets`. Prometheus стенда:
+
+```bash
+sudo CONFHUB_PROJECT=confhub-lab ./manage_monitoring.sh start
+sudo COMPOSE_PROJECT=confhub-lab ../back/scripts/firewall.sh apply
+sudo ../back/scripts/demo/metrics.sh
+```
+
+Мониторинг один на сервер: он наблюдает либо рабочий проект, либо стенд.
+
 ## Настройка и запуск
 
 ```bash
@@ -71,6 +102,7 @@ $EDITOR .env                     # GRAFANA_PASSWORD, TELEGRAM_BOT_TOKEN, TELEGRA
 | Хост | `HighSystemCPU`, `HighSystemMemory`, `HighDiskUsage` (свободно < 20 %), `DiskAlmostFull` (< 10 %) |
 | Сервисы | `TargetDown`, `HighRequestLatency` (p95 > 5 с) |
 | Очереди (outbox, почта, выдача ролей) | `QueueCollectionFailed`, `QueueItemParked`, `QueueDeliveryStalled` |
+| Компоненты | `PostgresDown`, `PostgresReplicationLag`, `PostgresConnectionsHigh`, `RedisDown`, `RedisStateMemoryHigh`, `BalancerServerDown`, `BalancerBackendDown`, `EtcdNoLeader`, `ElasticsearchRed`, `GatewayDown` |
 | Журналы | `LokiNotIngesting`, `LokiDroppedEntries` |
 
 Алерты уровня `critical` отправляются сразу и повторяются раз в час,
@@ -83,6 +115,7 @@ $EDITOR .env                     # GRAFANA_PASSWORD, TELEGRAM_BOT_TOKEN, TELEGRA
 | --- | --- |
 | Container & System Metrics | Хост и контейнеры: CPU, память, диск, сеть |
 | Application Services Dashboard | Состояние, CPU и память четырёх API; их журналы и ошибки из Loki |
+| ConfHub infrastructure | HAProxy, шлюз, WAF, PostgreSQL, Redis, NATS, etcd, Elasticsearch, MinIO |
 | ConfHub HTTP and delivery | Запросы в секунду, p95 длительности, незавершённые элементы очередей и возраст самого старого |
 
 ## Журналы

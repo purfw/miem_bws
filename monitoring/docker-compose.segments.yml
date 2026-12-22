@@ -1,0 +1,23 @@
+# Доступ Prometheus к сегментам, где работают экспортёры. Файл добавляет
+# manage_monitoring.sh, если в основном проекте есть postgres-exporter.
+# Адреса статические: на них ссылаются правила back/firewall/policy.conf.
+services:
+  prometheus:
+    networks:
+      data:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.30.90
+      broker:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.40.90
+      storage:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.50.90
+
+networks:
+  data:
+    external: true
+    name: ${CONFHUB_PROJECT:-confhub}_data
+  broker:
+    external: true
+    name: ${CONFHUB_PROJECT:-confhub}_broker
+  storage:
+    external: true
+    name: ${CONFHUB_PROJECT:-confhub}_storage
