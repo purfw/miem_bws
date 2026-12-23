@@ -47,6 +47,7 @@ step "4. Восстановление (pg_restore)"
 started="$(now)"
 echo "Останавливаем сервисы: базу нельзя пересоздать при открытых соединениях"
 for service in "${APP_SERVICES[@]}"; do
+    running "$service" || continue
     docker stop "$(container "$service")" >/dev/null
     stopped+=("$(container "$service")")
 done

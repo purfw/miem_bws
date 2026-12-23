@@ -8,10 +8,14 @@ from pathlib import Path
 SERVICES = {"identity-svc", "conference-svc", "application-svc", "engagement-svc"}
 
 
-def internal_opener(root: Path, project="confhub"):
-    certificates = root / "secrets" / "mtls"
+def internal_opener(root: Path, project="confhub", secrets="secrets"):
+    certificates = root / secrets / "mtls"
     context = ssl.create_default_context(cafile=str(certificates / "ca.pem"))
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    revocations = certificates / "crl" / "crl.pem"
+    if revocations.exists():
+        context.load_verify_locations(str(revocations))
+        context.verify_flags |= ssl.VerifyFlags.VERIFY_CRL_CHECK_LEAF
     context.load_cert_chain(
         str(certificates / "operations" / "cert.pem"),
         str(certificates / "operations" / "key.pem"),

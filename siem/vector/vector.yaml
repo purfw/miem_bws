@@ -1,0 +1,42 @@
+# Журналы всех контейнеров ConfHub и хоста -> parse.vrl -> Graylog (GELF TCP).
+data_dir: /var/lib/vector
+
+sources:
+  containers:
+    type: docker_logs
+    # Журналы самого Graylog в него не отправляются: иначе возникает цикл.
+    exclude_containers: ["confhub-siem-"]
+  kernel:
+    type: journald
+    journal_directory: /var/log/journal
+    include_matches:
+      _TRANSPORT: ["kernel"]
+  ssh:
+    type: journald
+    journal_directory: /var/log/journal
+    include_units: ["ssh", "sshd"]
+
+transforms:
+  project_containers:
+    type: filter
+    inputs: [containers]
+    condition: 'includes(["confhub", "confhub-lab", "monitoring"], .label."com.docker.compose.project")'
+  parsed:
+    type: remap
+    inputs: [project_containers, kernel, ssh]
+    file: /etc/vector/parse.vrl
+    drop_on_error: false
+
+sinks:
+  graylog:
+    type: socket
+    inputs: [parsed]
+    mode: tcp
+    address: graylog:12201
+    encoding:
+      codec: gelf
+    # Журналы переживают перезапуск Graylog.
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: block

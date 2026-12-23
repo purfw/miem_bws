@@ -12,15 +12,18 @@
 
 | Сегмент | Подсеть | Мост | Выход наружу | Кто подключён |
 | --- | --- | --- | --- | --- |
-| `edge` | 172.28.10.0/24 | `chb-edge` | только ответы клиентам | nginx, frontend |
-| `app` | 172.28.20.0/24 | `chb-app` | по списку `egress` | nginx, 4 сервиса, django-admin, jaeger, mailpit, Prometheus |
-| `data` | 172.28.30.0/24 | `chb-data` | нет (`internal`) | 4 сервиса, django-admin, PostgreSQL, etcd, Redis, Elasticsearch |
-| `broker` | 172.28.40.0/24 | `chb-broker` | нет (`internal`) | 4 сервиса, узлы NATS |
-| `storage` | 172.28.50.0/24 | `chb-storage` | нет (`internal`) | nginx, application-svc, MinIO |
+| `edge` | 172.28.10.0/24 | `chb-edge` | только ответы клиентам | nginx, frontend, WAF |
+| `app` | 172.28.20.0/24 | `chb-app` | по списку `egress` | nginx, 4 сервиса, django-admin, jaeger, mailpit, Prometheus, HAProxy, реплики, экспортёры nginx и WAF |
+| `data` | 172.28.30.0/24 | `chb-data` | нет (`internal`) | 4 сервиса, django-admin, PostgreSQL, etcd, Redis, Elasticsearch, реплики, экспортёры, Prometheus |
+| `broker` | 172.28.40.0/24 | `chb-broker` | нет (`internal`) | 4 сервиса и реплики, узлы NATS, экспортёр, Prometheus |
+| `storage` | 172.28.50.0/24 | `chb-storage` | нет (`internal`) | nginx, application-svc, MinIO, Prometheus |
 
 Адреса контейнеров статические и заданы в `docker-compose.prod.yml`: последний
 октет одинаков во всех сегментах сервиса (identity-svc — `.21`, conference-svc —
-`.22`, application-svc — `.23`, engagement-svc — `.24`).
+`.22`, application-svc — `.23`, engagement-svc — `.24`). Реплики, HAProxy, WAF и
+экспортёры есть только при включённых контурах
+([DEPLOY.md](DEPLOY.md#дополнительные-контуры)); Prometheus подключается к `data`,
+`broker` и `storage` вместе с экспортёрами.
 
 ```mermaid
 flowchart LR
@@ -104,15 +107,17 @@ sudo ./scripts/firewall.sh down       # удалить таблицы
 2. **Разрешённое проходит, запрещённое нет.** `firewall.sh test` открывает
    TCP-соединение из сетевого пространства каждого контейнера: сначала по всем
    правилам политики (ожидается `open`), затем с каждого соседа по сегменту, у
-   которого правила нет (ожидается `blocked`). На стенде `confhub-lab` это 230
-   проверок, на рабочем — 283 (с консолью администратора и Prometheus).
+   которого правила нет (ожидается `blocked`). Число проверок зависит от включённых
+   контуров.
    `firewall.sh test --summary` печатает итог по сегментам, `firewall.sh rules` —
    все действующие правила по строке на правило.
 3. **Отказ при снятии нужного правила.**
 
    ```bash
-   sudo ./scripts/firewall.sh revoke conference-svc postgres
-   sudo ./scripts/firewall.sh revoke conference-svc postgres-2
+   for service in conference-svc conference-svc-2 conference-svc-3; do
+     sudo ./scripts/firewall.sh revoke $service postgres
+     sudo ./scripts/firewall.sh revoke $service postgres-2
+   done
    curl -i http://127.0.0.1:18081/api/v1/conferences      # 504 Gateway Time-out
    docker exec confhub-lab-conference-svc-1 wget -qO- http://127.0.0.1:8082/readyz   # 503
    curl -i http://127.0.0.1:18081/api/v1/auth/me          # 401: identity-svc работает

@@ -1,0 +1,22 @@
+# Реплики сервисов в отказоустойчивом контуре: оба узла PostgreSQL и все узлы NATS.
+# Подключается, когда включены и docker-compose.ha.yml, и docker-compose.scale.yml.
+x-nats-url: &nats-url nats://nats:4222,nats://nats-2:4222,nats://nats-3:4222
+
+services:
+  identity-svc-2:
+    environment:
+      DATABASE_URL: postgres://identity_svc:${SVC_DB_PASSWORD}@postgres:5432,postgres-2:5432/${POSTGRES_DB}?sslmode=disable&target_session_attrs=read-write
+      NATS_URL: *nats-url
+      NATS_STREAM_REPLICAS: "3"
+
+  conference-svc-2:
+    environment:
+      DATABASE_URL: postgres://conference_svc:${SVC_DB_PASSWORD}@postgres:5432,postgres-2:5432/${POSTGRES_DB}?sslmode=disable&target_session_attrs=read-write
+      NATS_URL: *nats-url
+      NATS_STREAM_REPLICAS: "3"
+
+  conference-svc-3:
+    environment:
+      DATABASE_URL: postgres://conference_svc:${SVC_DB_PASSWORD}@postgres:5432,postgres-2:5432/${POSTGRES_DB}?sslmode=disable&target_session_attrs=read-write
+      NATS_URL: *nats-url
+      NATS_STREAM_REPLICAS: "3"

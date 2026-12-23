@@ -21,10 +21,28 @@ fi
 
 cd "$MONITORING_DIR"
 
+# Проект, который наблюдает Prometheus. Для стенда:
+#   CONFHUB_PROJECT=confhub-lab ./manage_monitoring.sh start
+export CONFHUB_PROJECT="${CONFHUB_PROJECT:-confhub}"
+if [[ "$CONFHUB_PROJECT" == confhub-lab ]]; then
+    export CONFHUB_NET_PREFIX="${CONFHUB_NET_PREFIX:-172.29}"
+    export APPLICATION_NETWORK=confhub-lab_app
+fi
+COMPOSE=(docker compose -f docker-compose.monitoring.yml)
+
+# Без экспортёров Prometheus остаётся только в сегменте app.
+select_segments() {
+    if docker inspect "${CONFHUB_PROJECT}-postgres-exporter-1" >/dev/null 2>&1; then
+        COMPOSE+=(-f docker-compose.segments.yml)
+    fi
+}
+
 case "${1:-help}" in
     start)
         log_info "Starting monitoring stack..."
-        docker compose -f docker-compose.monitoring.yml up -d
+        python3 targets.py "$CONFHUB_PROJECT"
+        select_segments
+        "${COMPOSE[@]}" up -d
         log_info "Monitoring stack started!"
         echo ""
         echo "Services:"
@@ -34,30 +52,37 @@ case "${1:-help}" in
         echo "  - Alertmanager:  http://localhost:9093"
         echo "  - Node Exporter: http://localhost:9100"
         echo "  - cAdvisor:      http://localhost:8081"
+        echo ""
+        echo "Apply the firewall so that Prometheus can reach the metrics:"
+        echo "  sudo COMPOSE_PROJECT=${CONFHUB_PROJECT} ${MONITORING_DIR%/monitoring}/back/scripts/firewall.sh apply"
         ;;
 
     stop)
         log_info "Stopping monitoring stack..."
-        docker compose -f docker-compose.monitoring.yml down
+        "${COMPOSE[@]}" down
         log_info "Monitoring stack stopped"
         ;;
 
     restart)
         log_info "Restarting monitoring stack..."
-        docker compose -f docker-compose.monitoring.yml restart
+        "${COMPOSE[@]}" restart
         log_info "Monitoring stack restarted"
         ;;
 
+    targets)
+        python3 targets.py "$CONFHUB_PROJECT"
+        ;;
+
     status)
-        docker compose -f docker-compose.monitoring.yml ps
+        "${COMPOSE[@]}" ps
         ;;
 
     logs)
-        docker compose -f docker-compose.monitoring.yml logs "${2:-}"
+        "${COMPOSE[@]}" logs "${2:-}"
         ;;
 
     logs-follow)
-        docker compose -f docker-compose.monitoring.yml logs -f "${2:-}"
+        "${COMPOSE[@]}" logs -f "${2:-}"
         ;;
 
     backup)
@@ -111,6 +136,7 @@ case "${1:-help}" in
         echo "  start              Start monitoring stack"
         echo "  stop               Stop monitoring stack"
         echo "  restart            Restart monitoring stack"
+        echo "  targets            Refresh the list of scraped components"
         echo "  status             Show status of monitoring services"
         echo "  logs [service]     Show logs (optional: service name)"
         echo "  logs-follow [svc]  Follow logs (optional: service name)"

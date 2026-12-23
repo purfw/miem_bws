@@ -35,8 +35,16 @@ func TLSConfig() (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load mTLS identity: %w", err)
 	}
-	return &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ClientCAs: roots,
-		Certificates: []tls.Certificate{identity}, ClientAuth: tls.RequireAndVerifyClientCert}, nil
+	config := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ClientCAs: roots,
+		Certificates: []tls.Certificate{identity}, ClientAuth: tls.RequireAndVerifyClientCert}
+	if path := os.Getenv("MTLS_CRL_FILE"); path != "" {
+		revocations, err := newRevocationList(path, pem)
+		if err != nil {
+			return nil, err
+		}
+		config.VerifyConnection = revocations.verify
+	}
+	return config, nil
 }
 
 type failedTransport struct{ err error }

@@ -45,3 +45,10 @@ scrape_configs:
   - job_name: 'engagement-svc'
     static_configs:
       - targets: ['engagement-svc:8084']
+
+  # PostgreSQL, Redis, NATS, Elasticsearch, etcd, MinIO, HAProxy, nginx, WAF и
+  # реплики сервисов. Список создаёт targets.py; job и instance заданы в нём.
+  - job_name: 'confhub'
+    file_sd_configs:
+      - files: ['/etc/prometheus/targets/*.json']
+        refresh_interval: 30s

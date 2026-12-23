@@ -18,11 +18,16 @@ fi
 exec 9>"$LOCK_FILE"
 flock -n 9 || { echo "ConfHub key rotation is already running" >&2; exit 1; }
 
-# Recreate services with the same Compose files deploy.sh used (host and HA
-# overlays included); otherwise the services would fall back to single-node
-# PostgreSQL and NATS.
-mapfile -t config_sets < <(docker ps --filter label=com.docker.compose.project=confhub \
-    --format '{{.Label "com.docker.compose.project.config_files"}}' | sort -u)
+# Recreate services with the same Compose files deploy.sh used (host, HA and
+# other overlays included); otherwise the services would fall back to
+# single-node PostgreSQL and NATS. deploy.sh records the list; container labels
+# are the source for stacks deployed before it did.
+if [[ -s "$PROJECT_ROOT/.compose-files" ]]; then
+    config_sets=("$(<"$PROJECT_ROOT/.compose-files")")
+else
+    mapfile -t config_sets < <(docker ps --filter label=com.docker.compose.project=confhub \
+        --format '{{.Label "com.docker.compose.project.config_files"}}' | sort -u)
+fi
 if (( ${#config_sets[@]} != 1 )) || [[ -z "${config_sets[0]}" ]]; then
     echo "Cannot determine Compose files of the running confhub project" >&2
     exit 1
@@ -34,6 +39,10 @@ for file in "${config_files[@]}"; do
     COMPOSE+=(-f "$file")
 done
 SERVICES=(identity-svc conference-svc application-svc engagement-svc django-admin)
+# Replicas behind HAProxy use the same keys as the first instance.
+while read -r service; do
+    if [[ "$service" =~ ^(identity|conference)-svc-[0-9]+$ ]]; then SERVICES+=("$service"); fi
+done < <("${COMPOSE[@]}" config --services)
 work_dir="$(mktemp -d "$SECRETS_DIR/.rotation.XXXXXX")"
 cp "$ENV_FILE" "$work_dir/env.backup"
 cp "$SECRETS_DIR/jwt_ed25519.key" "$work_dir/jwt.key.backup"

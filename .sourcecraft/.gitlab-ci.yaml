@@ -11,7 +11,7 @@ dast:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
   before_script:
-    - apk add --no-cache bash docker-cli docker-cli-compose curl openssl nikto
+    - apk add --no-cache bash docker-cli docker-cli-compose curl openssl nikto python3
   script:
     - cd back
     - export DAST_PROJECT="confhub_dast_${CI_JOB_ID:-ci}"
@@ -27,6 +27,7 @@ dast:
     - chmod 640 secrets/jwt_ed25519.key
     - chmod 644 secrets/jwt_ed25519.pub
     - bash scripts/mtls.sh
+    - python3 scripts/acl.py init
     - |
       {
         printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"

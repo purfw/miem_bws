@@ -39,6 +39,8 @@ services:
   nginx:
     volumes: !override
       - ./nginx/nginx.local.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams/direct.conf:/etc/nginx/upstreams.conf:ro
+      - ${CONFHUB_ACL_DIR:-./acl}:/etc/nginx/acl:ro
     ports: !override
       - "8080:80"
     depends_on: !override

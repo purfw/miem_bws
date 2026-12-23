@@ -119,7 +119,7 @@ groups:
           component: service
         annotations:
           summary: "Service {{ $labels.job }} is down"
-          description: "Service {{ $labels.job }} has been down for 2 minutes"
+          description: "Service {{ $labels.job }} ({{ $labels.instance }}) has been down for 2 minutes"
 
       - alert: HighRequestLatency
         expr: |
@@ -142,14 +142,14 @@ groups:
         annotations:
           summary: "Queue metrics unavailable on {{ $labels.service }}"
       - alert: QueueItemParked
-        expr: confhub_queue_items{status=~"dead|failed"} > 0
+        expr: max by (service, queue, status) (confhub_queue_items{status=~"dead|failed"}) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
           summary: "{{ $labels.queue }} contains failed items on {{ $labels.service }}"
       - alert: QueueDeliveryStalled
-        expr: confhub_queue_oldest_age_seconds{status=~"pending|sending"} > 600
+        expr: max by (service, queue, status) (confhub_queue_oldest_age_seconds{status=~"pending|sending"}) > 600
         for: 5m
         labels:
           severity: warning
@@ -180,3 +180,96 @@ groups:
         annotations:
           summary: "Loki is dropping log entries"
           description: "Loki is dropping {{ $value }} entries per second"
+
+  # Метрики из targets.py: без соответствующего экспортёра правила не срабатывают.
+  - name: infrastructure
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "PostgreSQL behind {{ $labels.instance }} does not accept connections"
+
+      - alert: PostgresReplicationLag
+        expr: pg_replication_lag_seconds > 60
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "PostgreSQL replica behind {{ $labels.instance }} is more than a minute late"
+
+      - alert: PostgresConnectionsHigh
+        expr: sum by (instance) (pg_stat_database_numbackends) / on (instance) pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "PostgreSQL behind {{ $labels.instance }} uses over 80% of connections"
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Redis {{ $labels.instance }} is unavailable"
+
+      - alert: RedisStateMemoryHigh
+        expr: redis_memory_used_bytes{instance="redis-state"} / redis_memory_max_bytes{instance="redis-state"} > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Redis with sessions uses over 80% of memory; new sessions fail at the limit"
+
+      - alert: BalancerServerDown
+        expr: haproxy_server_status{state="UP"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "HAProxy took {{ $labels.server }} out of {{ $labels.proxy }}"
+
+      - alert: BalancerBackendDown
+        expr: haproxy_backend_active_servers == 0
+        for: 10s
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "HAProxy has no working servers in {{ $labels.proxy }}"
+
+      - alert: EtcdNoLeader
+        expr: etcd_server_has_leader == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "etcd node {{ $labels.instance }} has no leader"
+
+      - alert: ElasticsearchRed
+        expr: elasticsearch_cluster_health_status{color="red"} == 1
+        for: 5m
+        labels:
+          severity: warning
+          component: infrastructure
+        annotations:
+          summary: "Elasticsearch is red; search falls back to PostgreSQL"
+
+      - alert: GatewayDown
+        expr: nginx_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: infrastructure
+        annotations:
+          summary: "Metrics of {{ $labels.job }} are unavailable"

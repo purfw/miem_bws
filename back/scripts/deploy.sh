@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 bash scripts/mtls.sh
+python3 scripts/acl.py init
 docker volume create confhub_jaegerdata >/dev/null
 docker run --rm --network none -v confhub_jaegerdata:/traces alpine:3.21 chown 10001:10001 /traces
 
@@ -17,6 +18,25 @@ fi
 # Перенос данных одиночного PostgreSQL описан в docs/RELIABILITY.md.
 if [[ "${CONFHUB_HA:-}" == 1 ]]; then
     COMPOSE+=(-f docker-compose.ha.yml)
+fi
+
+# CONFHUB_SCALE=1: реплики identity-svc и conference-svc за HAProxy.
+if [[ "${CONFHUB_SCALE:-}" == 1 ]]; then
+    COMPOSE+=(-f docker-compose.scale.yml)
+    if [[ "${CONFHUB_HA:-}" == 1 ]]; then COMPOSE+=(-f docker-compose.scale-ha.yml); fi
+fi
+
+# CONFHUB_WAF=1: ModSecurity перед шлюзом. TLS завершает nginx хоста.
+if [[ "${CONFHUB_WAF:-}" == 1 ]]; then
+    [[ -n "${HOST_PROXY_PORT:-}" ]] || { echo "CONFHUB_WAF=1 requires HOST_PROXY_PORT: the host proxy terminates TLS" >&2; exit 2; }
+    bash scripts/waf.sh init
+    COMPOSE+=(-f docker-compose.waf.yml)
+fi
+
+# CONFHUB_EXPORTERS=1: метрики PostgreSQL, Redis, NATS, nginx и других компонентов.
+if [[ "${CONFHUB_EXPORTERS:-}" == 1 ]]; then
+    COMPOSE+=(-f docker-compose.exporters.yml)
+    if [[ "${CONFHUB_HA:-}" == 1 ]]; then COMPOSE+=(-f docker-compose.exporters-ha.yml); fi
 fi
 
 if [[ ! -f secrets/jwt_ed25519.key ]]; then
@@ -104,16 +124,32 @@ if [[ "${CONFHUB_HA:-}" == 1 ]] && ! grep -q '^PG_REPLICATION_PASSWORD=' .env.pr
     echo "PG_REPLICATION_PASSWORD=$(openssl rand -hex 24)" >> .env.prod
 fi
 
+if [[ "${CONFHUB_EXPORTERS:-}" == 1 ]] && ! grep -q '^PG_MONITOR_PASSWORD=' .env.prod; then
+    echo "PG_MONITOR_PASSWORD=$(openssl rand -hex 24)" >> .env.prod
+fi
+
 "${COMPOSE[@]}" --env-file .env.prod config >/dev/null
 echo "NOTE: mailpit is the default mail sink; replace SMTP_* in .env.prod for real mail." >&2
 
 "${COMPOSE[@]}" --env-file .env.prod up -d --build
+
+# Набор Compose-файлов для rotate-keys.sh. Метки контейнеров для этого не годятся:
+# при добавлении overlay-файла неизменённые контейнеры сохраняют прежний список.
+compose_files=()
+for argument in "${COMPOSE[@]}"; do
+    if [[ "$argument" == *.yml ]]; then compose_files+=("$PWD/$argument"); fi
+done
+( IFS=,; echo "${compose_files[*]}" ) > .compose-files
 
 # Межсетевой экран между контейнерами: default deny + правила firewall/policy.conf.
 if [[ "$(id -u)" == "0" ]] && command -v nft >/dev/null 2>&1; then
     bash scripts/firewall.sh apply
 else
     echo "WARNING: nftables is not available; network policy was NOT applied (apt install nftables)." >&2
+fi
+
+if [[ "${CONFHUB_EXPORTERS:-}" == 1 ]]; then
+    COMPOSE_PROJECT=confhub bash scripts/pg-monitor-role.sh .env.prod
 fi
 
 # Refresh read-only grants for tables added by migrations.

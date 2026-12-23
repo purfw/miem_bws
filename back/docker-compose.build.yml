@@ -51,6 +51,8 @@ services:
   nginx:
     volumes: !override
       - ./nginx/nginx.deploy.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstreams/direct.conf:/etc/nginx/upstreams.conf:ro
+      - ${CONFHUB_ACL_DIR:-./acl}:/etc/nginx/acl:ro
       - ${TLS_CERTS_DIR:?TLS_CERTS_DIR is required}:/etc/nginx/certs:ro
     depends_on: !override
       - identity-svc

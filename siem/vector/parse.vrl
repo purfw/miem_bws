@@ -1,0 +1,88 @@
+# Приводит журналы разных компонентов к одному набору полей Graylog:
+#   project, service, level, client_ip, path, http_status, category
+#
+# category определяет события Graylog (provision.py):
+#   outage     сбой: реплика или сервис не отвечает
+#   intrusion  нештатная ситуация: блокировка WAF, отказ входа, ACL, экран
+
+project = to_string(get(., ["label", "com.docker.compose.project"]) ?? "") ?? ""
+service = to_string(get(., ["label", "com.docker.compose.service"]) ?? "") ?? ""
+if service == "" {
+    project = "host"
+    service = to_string(get(., ["SYSLOG_IDENTIFIER"]) ?? "") ?? ""
+}
+if service == "" { service = "unknown" }
+
+time = get(., ["timestamp"]) ?? null
+if !is_timestamp(time) { time = now() }
+
+text = to_string(get(., ["message"]) ?? "") ?? ""
+text = strip_whitespace(strip_ansi_escape_codes(text))
+# Одноразовые ссылки и коды входа в журнал не попадают.
+text = replace(text, r'(?i)(?P<name>[?&](?:token|code|state|password)=)[^&\s"]+', "${name}[REDACTED]")
+
+parsed = object(parse_json(text) ?? {}) ?? {}
+level_name = downcase(to_string(get(parsed, ["level"]) ?? "") ?? "")
+status = to_int(get(parsed, ["status"]) ?? 0) ?? 0
+path = to_string(get(parsed, ["path"]) ?? "") ?? ""
+client = to_string(get(parsed, ["client"]) ?? "") ?? ""
+acl = to_string(get(parsed, ["acl"]) ?? "") ?? ""
+waf_rule = to_string(get(parsed, ["transaction", "messages", 0, "message"]) ?? "") ?? ""
+category = ""
+
+# Уровни syslog: 3 ошибка, 4 предупреждение, 6 информация.
+level = 6
+if level_name == "error" || level_name == "fatal" || match(text, r'\b(?:ERROR|FATAL|PANIC):') { level = 3 }
+if level_name == "warn" || level_name == "warning" { level = 4 }
+
+if service == "nginx" && status > 0 {
+    if status == 502 || status == 503 || status == 504 {
+        category = "outage"
+        level = 3
+    } else if acl != "" || status == 429 || (status == 401 && path == "/api/v1/auth/login") {
+        category = "intrusion"
+        level = 4
+    }
+}
+
+if service == "haproxy" && match(text, r'(?:^|: )(?:Server|backend|proxy) \S+ .*(?:\bDOWN\b|has no server available)') {
+    category = "outage"
+    level = 3
+}
+
+if starts_with(service, "postgres") && match(text, r'\bPANIC:') {
+    category = "outage"
+}
+
+# Журнал аудита ModSecurity: вместо полной записи остаётся сработавшее правило.
+if service == "waf" && waf_rule != "" {
+    client = to_string(get(parsed, ["transaction", "client_ip"]) ?? "") ?? ""
+    uri = to_string(get(parsed, ["transaction", "request", "uri"]) ?? "") ?? ""
+    path = replace(uri, r'\?.*$', "")
+    status = to_int(get(parsed, ["transaction", "response", "http_code"]) ?? 0) ?? 0
+    text = "WAF: " + waf_rule
+    category = "intrusion"
+    level = 4
+}
+
+if contains(text, "confhub-fw ") && contains(text, "drop:") {
+    source_address = parse_regex(text, r'SRC=(?P<ip>\S+)') ?? {}
+    client = to_string(get(source_address, ["ip"]) ?? "") ?? ""
+    category = "intrusion"
+    level = 4
+}
+
+if text == "" { text = "-" }
+
+. = {
+    "host": service,
+    "short_message": truncate(text, 8000),
+    "timestamp": time,
+    "level": level,
+    "project": project,
+    "service": service
+}
+if category != "" { .category = category }
+if client != "" { .client_ip = client }
+if path != "" { .path = path }
+if status > 0 { .http_status = status }

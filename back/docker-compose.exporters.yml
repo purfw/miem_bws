@@ -1,0 +1,80 @@
+# Встроенные метрики компонентов для Prometheus: PostgreSQL, Redis, NATS,
+# Elasticsearch, nginx, MinIO. HAProxy отдаёт метрики сам (порт 8405), метрики
+# WAF собирает waf-exporter из docker-compose.waf.yml. Порты экспортёров наружу
+# не публикуются. Подключается флагом CONFHUB_EXPORTERS=1 (deploy.sh); вместе с
+# docker-compose.ha.yml нужен ещё docker-compose.exporters-ha.yml.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+services:
+  # Роль confhub_monitor (pg_monitor, без доступа к данным) создаёт
+  # scripts/pg-monitor-role.sh.
+  postgres-exporter:
+    logging: *default-logging
+    networks:
+      data:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.30.94
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres:5432/${POSTGRES_DB}?sslmode=disable
+      DATA_SOURCE_USER: confhub_monitor
+      DATA_SOURCE_PASS: ${PG_MONITOR_PASSWORD:?PG_MONITOR_PASSWORD is required}
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  # Один экспортёр на оба Redis: адрес передаётся в параметре target.
+  redis-exporter:
+    logging: *default-logging
+    networks:
+      data:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.30.96
+    image: oliver006/redis_exporter:v1.100.0-alpine
+    environment:
+      REDIS_ADDR: redis://redis-state:6379
+    depends_on:
+      - redis
+      - redis-state
+    restart: unless-stopped
+
+  elasticsearch-exporter:
+    logging: *default-logging
+    networks:
+      data:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.30.97
+    image: prometheuscommunity/elasticsearch-exporter:v1.11.0
+    command: ["--es.uri=http://elasticsearch:9200"]
+    depends_on:
+      - elasticsearch
+    restart: unless-stopped
+
+  nats-exporter:
+    logging: *default-logging
+    networks:
+      broker:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.40.98
+    image: natsio/prometheus-nats-exporter:0.20.3
+    command: ["-varz", "-healthz", "-jsz=all", "-port", "7777", "http://nats:8222"]
+    depends_on:
+      - nats
+    restart: unless-stopped
+
+  nginx-exporter:
+    logging: *default-logging
+    networks:
+      app:
+        ipv4_address: ${CONFHUB_NET_PREFIX:-172.28}.20.93
+    image: nginx/nginx-prometheus-exporter:1.5.5
+    command: ["--nginx.scrape-uri=http://nginx:8088/stub_status"]
+    depends_on:
+      - nginx
+    restart: unless-stopped
+
+  # Метрики MinIO доступны без токена только в сегменте storage: шлюз публикует
+  # один путь /application-files/, остальное закрывает межсетевой экран.
+  minio:
+    environment:
+      MINIO_PROMETHEUS_AUTH_TYPE: public

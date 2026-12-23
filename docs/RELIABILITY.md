@@ -154,5 +154,7 @@ sudo ./scripts/demo/backup-restore.sh
 
 * Сам сервер: все узлы кластеров работают на одной машине. Отказоустойчивость
   защищает от падения процесса или контейнера, но не от потери хоста.
-* nginx, Redis, MinIO и Elasticsearch работают в одном экземпляре.
+* nginx, HAProxy, WAF, Redis, MinIO и Elasticsearch работают в одном экземпляре.
+* `application-svc` и `engagement-svc` работают в одном экземпляре; реплики
+  `identity-svc` и `conference-svc` описаны в [SCALING.md](SCALING.md).
 * Копии хранятся на том же сервере.
